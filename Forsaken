@@ -1,3 +1,10 @@
+-- ═══════════════════════════════════════════════════════════════════════
+-- RADIUM HUB v2 — Nightsaken features on Rose UI
+-- Auto Block: name-filtered dynamic detection (no hardcoded IDs)
+-- Aimbot: GH Aimbot (animation-driven, per-character configs)
+-- Silent Aim: Crystal (camera) + Dusk (mouse) via RemoteFunction hook
+-- ═══════════════════════════════════════════════════════════════════════
+
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService        = game:GetService("RunService")
@@ -9,17 +16,43 @@ local HttpService       = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local LP          = LocalPlayer
-local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+local PlayerGui   = LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 30) or LocalPlayer:WaitForChild("PlayerGui")
 local Workspace   = workspace
 
-local PlayersFolder = Workspace:WaitForChild("Players", 10)
-if not PlayersFolder then warn("[Radium] No workspace.Players"); return end
-local killersFolder   = PlayersFolder:WaitForChild("Killers", 10)
-local survivorsFolder = PlayersFolder:WaitForChild("Survivors", 10)
-if not killersFolder or not survivorsFolder then warn("[Radium] Missing Killers/Survivors"); return end
+-- Soft folder resolution: never hard-return so the hub always loads
+local PlayersFolder = Workspace:FindFirstChild("Players") or Workspace:WaitForChild("Players", 15)
+local killersFolder, survivorsFolder
+if PlayersFolder then
+    killersFolder   = PlayersFolder:FindFirstChild("Killers") or PlayersFolder:WaitForChild("Killers", 10)
+    survivorsFolder = PlayersFolder:FindFirstChild("Survivors") or PlayersFolder:WaitForChild("Survivors", 10)
+end
+if not PlayersFolder then
+    warn("[Radium] No workspace.Players yet — continuing with live lookups")
+end
+if not killersFolder or not survivorsFolder then
+    warn("[Radium] Killers/Survivors not ready yet — features will resolve them dynamically")
+end
+
+-- Safe fallbacks so later code never nil-crashes on the folders
+killersFolder   = killersFolder or Instance.new("Folder")
+survivorsFolder = survivorsFolder or Instance.new("Folder")
 
 _ShuttingDown = false
 _G.AutoBlockEnabled = false
+
+-- Live re-resolvers used by features that need the real folders
+local function getKillersFolder()
+    local pf = Workspace:FindFirstChild("Players")
+    local kf = pf and pf:FindFirstChild("Killers")
+    if kf then killersFolder = kf end
+    return killersFolder
+end
+local function getSurvivorsFolder()
+    local pf = Workspace:FindFirstChild("Players")
+    local sf = pf and pf:FindFirstChild("Survivors")
+    if sf then survivorsFolder = sf end
+    return survivorsFolder
+end
 
 -- =====================================================================
 -- CONFIG
@@ -675,7 +708,8 @@ end
 local function IsPlayerKiller()
     local char = LP.Character
     if not char then return false end
-    return char:IsDescendantOf(killersFolder)
+    local kf = getKillersFolder()
+    return kf and char:IsDescendantOf(kf)
 end
 
 local function blockDistanceOK(killer)
@@ -774,8 +808,11 @@ end)
 local function setAutoBlock(on)
     _G.AutoBlockEnabled = on
     if on then
-        for _, k in ipairs(killersFolder:GetChildren()) do
-            if k:IsA("Model") and k ~= LP.Character then hookKillerFiltered(k) end
+        local kf = getKillersFolder()
+        if kf then
+            for _, k in ipairs(kf:GetChildren()) do
+                if k:IsA("Model") and k ~= LP.Character then hookKillerFiltered(k) end
+            end
         end
     else
         table.clear(lastTriggerAt)
@@ -1130,7 +1167,9 @@ refreshBsSpeed()
 LocalPlayer.CharacterAdded:Connect(function() task.wait(0.5); refreshBsSpeed() end)
 
 local function getFirstValidKillerAB()
-    for _, inst in ipairs(killersFolder:GetDescendants()) do
+    local kf = getKillersFolder()
+    if not kf then return nil end
+    for _, inst in ipairs(kf:GetDescendants()) do
         if inst:IsA("Model") then
             local hum = inst:FindFirstChildOfClass("Humanoid")
             local hrp = inst:FindFirstChild("HumanoidRootPart")
@@ -1432,12 +1471,15 @@ local function ShadAutoSlash_FUNC()
             local root = char and char:FindFirstChild("HumanoidRootPart")
             if char and hum and hum.Health > 0 and root and char.Name == "Shedletsky" then
                 local closest, minDist = nil, ShadAutoSlash.Distance
-                for _, k in ipairs(killersFolder:GetChildren()) do
-                    local kr = k:FindFirstChild("HumanoidRootPart")
-                    local kh = k:FindFirstChildOfClass("Humanoid")
-                    if kr and kh and kh.Health > 0 then
-                        local d = (kr.Position - root.Position).Magnitude
-                        if d < minDist then minDist = d; closest = k end
+                local kf = getKillersFolder()
+                if kf then
+                    for _, k in ipairs(kf:GetChildren()) do
+                        local kr = k:FindFirstChild("HumanoidRootPart")
+                        local kh = k:FindFirstChildOfClass("Humanoid")
+                        if kr and kh and kh.Health > 0 then
+                            local d = (kr.Position - root.Position).Magnitude
+                            if d < minDist then minDist = d; closest = k end
+                        end
                     end
                 end
                 if closest then
@@ -1594,24 +1636,30 @@ task.spawn(function()
         end
         if ESP_CFG.EspKiller then
             pcall(function()
-                for _, m in ipairs(killersFolder:GetChildren()) do
-                    if m:IsA("Model") and m ~= LocalPlayer.Character then
-                        am[m] = { color = ESP_CFG.killerColor, text = function()
-                            local h = m:FindFirstChildOfClass("Humanoid")
-                            return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
-                        end }
+                local kf = getKillersFolder()
+                if kf then
+                    for _, m in ipairs(kf:GetChildren()) do
+                        if m:IsA("Model") and m ~= LocalPlayer.Character then
+                            am[m] = { color = ESP_CFG.killerColor, text = function()
+                                local h = m:FindFirstChildOfClass("Humanoid")
+                                return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
+                            end }
+                        end
                     end
                 end
             end)
         end
         if ESP_CFG.EspSurv then
             pcall(function()
-                for _, m in ipairs(survivorsFolder:GetChildren()) do
-                    if m:IsA("Model") and m ~= LocalPlayer.Character then
-                        am[m] = { color = ESP_CFG.survivorColor, text = function()
-                            local h = m:FindFirstChildOfClass("Humanoid")
-                            return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
-                        end }
+                local sf = getSurvivorsFolder()
+                if sf then
+                    for _, m in ipairs(sf:GetChildren()) do
+                        if m:IsA("Model") and m ~= LocalPlayer.Character then
+                            am[m] = { color = ESP_CFG.survivorColor, text = function()
+                                local h = m:FindFirstChildOfClass("Humanoid")
+                                return m.Name .. (h and string.format(" HP:%d", math.floor(h.Health)) or "")
+                            end }
+                        end
                     end
                 end
             end)
